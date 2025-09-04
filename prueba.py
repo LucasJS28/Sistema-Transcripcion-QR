@@ -3,11 +3,9 @@ import queue
 import sounddevice as sd
 import json
 import threading
-import tkinter as tk
-from tkinter import ttk
 import socket
 import qrcode
-from PIL import Image, ImageTk
+from PIL import Image
 from flask import Flask, Response, render_template_string, request
 from vosk import Model, KaldiRecognizer
 import argostranslate.package
@@ -17,6 +15,9 @@ from io import StringIO, BytesIO
 from docx import Document
 import requests
 from datetime import datetime
+from PyQt5.QtWidgets import QApplication, QMainWindow, QLabel, QPushButton, QVBoxLayout, QWidget, QDesktopWidget, QDialog, QHBoxLayout
+from PyQt5.QtGui import QPixmap, QImage, QFont, QPainter, QPainterPath, QColor, QPen
+from PyQt5.QtCore import Qt, QRectF
 
 # ---- Configuración Vosk ----
 model = Model("vosk-model-es-0.42")
@@ -49,7 +50,7 @@ def check_ollama():
         except Exception as e:
             print(f"Intento {attempt + 1}: Error al conectar con Ollama: {e}")
         if attempt < max_retries - 1:
-            time.sleep(2)  # Esperar antes de reintentar
+            time.sleep(2)
     return False
 
 ollama_available = check_ollama()
@@ -836,7 +837,7 @@ def stream():
             idioma_acum = clientes_idioma_acumulado.get(client_id, "es")
             subtitulo_text = current_partial
             acumulado_text = transcripcion
-            ai_response_text = client_ai_responses.get(client_id, "")  # Respuesta específica por cliente
+            ai_response_text = client_ai_responses.get(client_id, "")
 
             cache_key_sub = f"{current_partial}:{idioma_sub}"
             if cache_key_sub in translation_cache:
@@ -906,7 +907,7 @@ def clear_text(client_id):
     global transcripcion, current_partial
     transcripcion = ""
     current_partial = ""
-    client_ai_responses[client_id] = ""  # Limpiar solo la respuesta del cliente
+    client_ai_responses[client_id] = ""
     last_streamed[client_id] = ""
     last_streamed[client_id + "_ai"] = ""
     print(f"Cliente {client_id} limpió el texto")
@@ -941,7 +942,7 @@ def download_txt(client_id, filename):
     buffer = StringIO()
     buffer.write(f"Transcripción de Subtítulos en Vivo\n\n")
     buffer.write(f"Nombre del archivo: {filename}\n")
-    buffer.write(f"Fecha y hora de grabación: 31 de agosto de 2025, 11:13 PM\n\n")
+    buffer.write(f"Fecha y hora de grabación: {datetime.now().strftime('%d de %B de %Y, %I:%M %p')}\n\n")
     buffer.write("Transcripción:\n")
     buffer.write(acumulado_text)
     txt = buffer.getvalue()
@@ -970,7 +971,7 @@ def download_docx(client_id, filename):
     doc = Document()
     doc.add_heading("Transcripción de Subtítulos en Vivo", 0)
     doc.add_paragraph(f"Nombre del archivo: {filename}")
-    doc.add_paragraph(f"Fecha y hora de grabación: 31 de agosto de 2025, 11:13 PM")
+    doc.add_paragraph(f"Fecha y hora de grabación: {datetime.now().strftime('%d de %B de %Y, %I:%M %p')}")
     doc.add_heading("Transcripción:", level=1)
     doc.add_paragraph(acumulado_text)
 
@@ -985,56 +986,223 @@ def download_docx(client_id, filename):
 def actualizar_stream():
     pass
 
-# ---- Tkinter para QR ----
-root = tk.Tk()
-root.title("Servidor QR y Subtítulos en Vivo")
-root.geometry("300x400")
+# ---- PyQt5 QR Dialog with Rounded Red Border ----
+class QRDialog(QDialog):
+    def __init__(self, qr_image, url):
+        super().__init__()
+        self.setWindowTitle("Código QR")
+        self.setFixedSize(350, 450)
+        self.setWindowFlags(Qt.FramelessWindowHint)  # Remove default window controls
+        self.setAttribute(Qt.WA_TranslucentBackground)  # Transparent background for rounded corners
+        self.center_window()
 
-qr_label = tk.Label(root)
-qr_label.pack(pady=10)
+        # Main Layout
+        layout = QVBoxLayout()
+        layout.setAlignment(Qt.AlignCenter)
+        layout.setSpacing(20)
+        layout.setContentsMargins(30, 30, 30, 30)
+        self.setLayout(layout)
 
-ip_label = tk.Label(root, font=("Arial", 12), wraplength=250)
-ip_label.pack(pady=5)
+        # Close Button (Top-Right)
+        close_button = QPushButton("X")
+        close_button.setFixedSize(30, 30)
+        close_button.clicked.connect(self.close)
+        close_button.setStyleSheet("""
+            QPushButton {
+                font-family: 'Inter', sans-serif;
+                font-size: 16px;
+                font-weight: bold;
+                color: #ffffff;
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #D65A51, stop:1 #BF4C43);
+                border: none;
+                border-radius: 15px;
+            }
+            QPushButton:hover {
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #BF4C43, stop:1 #D65A51);
+                box-shadow: 0 4px 12px rgba(191, 76, 67, 0.2);
+            }
+        """)
+        close_layout = QHBoxLayout()
+        close_layout.addStretch()
+        close_layout.addWidget(close_button)
+        layout.addLayout(close_layout)
 
-status_label = tk.Label(root, font=("Arial", 10), fg="green")
-status_label.pack(pady=5)
+        # Logo and Title
+        logo_layout = QHBoxLayout()
+        logo_layout.setAlignment(Qt.AlignCenter)
+        logo_label = QLabel("🎤")
+        logo_label.setFont(QFont("Inter", 20))
+        logo_label.setStyleSheet("color: #BF4C43;")
+        logo_layout.addWidget(logo_label)
+        title_label = QLabel("STTTVAR")
+        title_label.setFont(QFont("Inter", 16, QFont.Bold))
+        title_label.setStyleSheet("color: #ffffff;")
+        logo_layout.addWidget(title_label)
+        layout.addLayout(logo_layout)
 
-btn_qr = tk.Button(root, text="Generar QR y mostrar IP", command=lambda: generar_qr(), font=("Arial", 14))
-btn_qr.pack(pady=10)
+        # Instruction Label
+        instruction_label = QLabel("Escanea el Código QR")
+        instruction_label.setFont(QFont("Inter", 12, QFont.Bold))
+        instruction_label.setStyleSheet("color: #ffffff;")
+        instruction_label.setAlignment(Qt.AlignCenter)
+        layout.addWidget(instruction_label)
 
-btn_volver = tk.Button(root, text="Volver", command=lambda: reset_qr(), font=("Arial", 14), state=tk.DISABLED)
-btn_volver.pack(pady=10)
+        # QR Code
+        qr_label = QLabel()
+        # Convert PIL Image to QImage
+        buffer = BytesIO()
+        qr_image.save(buffer, format="PNG")
+        qim = QImage()
+        qim.loadFromData(buffer.getvalue(), "PNG")
+        qr_label.setPixmap(QPixmap.fromImage(qim).scaled(200, 200, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        qr_label.setAlignment(Qt.AlignCenter)
+        layout.addWidget(qr_label)
 
-current_url = ""
+        # URL and Copy Button
+        url_layout = QHBoxLayout()
+        url_layout.setAlignment(Qt.AlignCenter)
+        url_layout.setSpacing(10)
+        url_label = QLabel(f"{url}")
+        url_label.setFont(QFont("Inter", 10))
+        url_label.setStyleSheet("color: #ffffff; padding: 5px; background: rgba(255, 255, 255, 0.1); border-radius: 5px; max-width: 200px;")
+        url_label.setAlignment(Qt.AlignCenter)
+        url_label.setWordWrap(True)
+        url_layout.addWidget(url_label)
 
-def generar_qr():
-    global current_url
-    ip = get_local_ip()
-    current_url = f"http://{ip}:5000/"
-    qr = qrcode.make(current_url).resize((200, 200), Image.LANCZOS)
-    qr_tk = ImageTk.PhotoImage(qr)
-    qr_label.config(image=qr_tk)
-    qr_label.image = qr_tk
-    ip_label.config(text=f"Escanea QR o ingresa: {current_url}")
-    btn_qr.config(text="Copiar dirección IP", command=lambda: copiar_ip())
-    btn_volver.config(state=tk.NORMAL)
-    status_label.config(text="")
+        copy_button = QPushButton("Copiar")
+        copy_button.setFixedWidth(80)
+        copy_button.clicked.connect(lambda: self.copy_ip(url))
+        copy_button.setStyleSheet("""
+            QPushButton {
+                font-family: 'Inter', sans-serif;
+                font-size: 12px;
+                font-weight: 600;
+                color: #ffffff;
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #D65A51, stop:1 #BF4C43);
+                border: none;
+                border-radius: 8px;
+                padding: 8px;
+            }
+            QPushButton:hover {
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #BF4C43, stop:1 #D65A51);
+                box-shadow: 0 4px 12px rgba(191, 76, 67, 0.2);
+            }
+        """)
+        url_layout.addWidget(copy_button)
+        layout.addLayout(url_layout)
 
-def copiar_ip():
-    root.clipboard_clear()
-    root.clipboard_append(current_url)
-    status_label.config(text="¡Dirección IP copiada al portapapeles!", fg="green")
-    root.after(2000, lambda: status_label.config(text=""))
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        path = QPainterPath()
+        rect = QRectF(0, 0, self.width(), self.height())
+        path.addRoundedRect(rect, 20, 20)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor("#404040"))
+        painter.drawPath(path)
+        painter.setPen(QPen(QColor("#BF4C43"), 4))
+        painter.setBrush(Qt.NoBrush)
+        painter.drawPath(path)
 
-def reset_qr():
-    qr_label.config(image="")
-    ip_label.config(text="")
-    btn_qr.config(text="Generar QR y mostrar IP", command=lambda: generar_qr())
-    btn_volver.config(state=tk.DISABLED)
-    status_label.config(text="")
+    def center_window(self):
+        qr = self.frameGeometry()
+        cp = QDesktopWidget().availableGeometry().center()
+        qr.moveCenter(cp)
+        self.move(qr.topLeft())
+
+    def copy_ip(self, url):
+        clipboard = QApplication.clipboard()
+        clipboard.setText(url)
+        self.close()
+
+# ---- PyQt5 Main Window ----
+class MainWindow(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("STTTVAR")
+        self.setFixedSize(300, 200)
+        self.setWindowFlags(Qt.FramelessWindowHint)
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.center_window()
+
+        # Main widget and layout
+        self.central_widget = QWidget()
+        self.setCentralWidget(self.central_widget)
+        self.layout = QVBoxLayout(self.central_widget)
+        self.layout.setAlignment(Qt.AlignCenter)
+        self.layout.setSpacing(20)
+        self.layout.setContentsMargins(30, 30, 30, 30)
+
+        # Apply stylesheet
+        self.setStyleSheet("""
+            QMainWindow {
+                background: transparent;
+            }
+            QWidget#centralWidget {
+                background: transparent;
+            }
+            QPushButton {
+                font-family: 'Inter', sans-serif;
+                font-size: 16px;
+                font-weight: 600;
+                color: #ffffff;
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #D65A51, stop:1 #BF4C43);
+                border: none;
+                border-radius: 10px;
+                padding: 15px;
+                min-height: 50px;
+                box-shadow: 0 4px 15px rgba(191, 76, 67, 0.3);
+            }
+            QPushButton:hover {
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #BF4C43, stop:1 #D65A51);
+                box-shadow: 0 6px 20px rgba(191, 76, 67, 0.4);
+                transform: scale(1.05);
+            }
+            QPushButton:pressed {
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #A53C36, stop:1 #BF4C43);
+                box-shadow: 0 2px 10px rgba(191, 76, 67, 0.2);
+            }
+        """)
+        self.central_widget.setObjectName("centralWidget")
+
+        # Show QR Button
+        self.qr_button = QPushButton("Mostrar QR")
+        self.qr_button.clicked.connect(self.generate_qr)
+        self.layout.addWidget(self.qr_button)
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        path = QPainterPath()
+        rect = QRectF(0, 0, self.width(), self.height())
+        path.addRoundedRect(rect, 20, 20)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor("#404040"))
+        painter.drawPath(path)
+        painter.setPen(QPen(QColor("#BF4C43"), 4))
+        painter.setBrush(Qt.NoBrush)
+        painter.drawPath(path)
+
+    def center_window(self):
+        qr = self.frameGeometry()
+        cp = QDesktopWidget().availableGeometry().center()
+        qr.moveCenter(cp)
+        self.move(qr.topLeft())
+
+    def generate_qr(self):
+        ip = get_local_ip()
+        url = f"http://{ip}:5000/"
+        qr = qrcode.make(url, box_size=10, border=4)  # Adjusted for scannability
+        qr_image = qr.convert("RGB")  # Use RGB to avoid alpha channel issues
+        qr_dialog = QRDialog(qr_image, url)
+        qr_dialog.exec_()
 
 # ---- Iniciar hilos ----
 threading.Thread(target=escuchar, daemon=True).start()
 threading.Thread(target=lambda: app.run(host="0.0.0.0", port=5000, debug=False, use_reloader=False, threaded=True), daemon=True).start()
 
-root.mainloop()
+# ---- Iniciar aplicación PyQt5 ----
+app_qt = QApplication(sys.argv)
+window = MainWindow()
+window.show()
+sys.exit(app_qt.exec_())
